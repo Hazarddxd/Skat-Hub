@@ -70,7 +70,7 @@ The hub routes **Prison Life** (place ID `155615604`) to the `PrisonLife` module
 - Optional soft aim is disabled by default, skips your team, and uses a hold key (right mouse by default).
 - Press End to show or hide the menu.
 
-The helper reads client-visible objects and changes only the local camera and UI. The Linoria library source is loaded from its maintained GitHub repository at runtime.
+The helper reads client-visible objects and changes only the local camera and UI. Its Linoria source is bundled at the repository’s `LinoriaLib` path. The supplied archive credits the UI to Inori, with contributions by wally, Stefanuk, and matas3535.
 
 ## Copyright
 
