@@ -153,6 +153,21 @@ local function isLootName(name)
 		or name:find("armor", 1, true)
 end
 
+local function isStreetLightDecoration(model)
+	local current = model
+	while current and current ~= Workspace do
+		local name = string.lower(current.Name):gsub("[%s_%-]", "")
+		if name:find("streetlight", 1, true)
+			or name:find("streetlamp", 1, true)
+			or name:find("lightpost", 1, true)
+			or name:find("lamppost", 1, true) then
+			return true
+		end
+		current = current.Parent
+	end
+	return false
+end
+
 local function isLiveWorldModel(instance)
 	if not instance:IsA("Model") or instance == LocalPlayer.Character then return false end
 	local templates = Workspace:FindFirstChild("ObjectModels")
@@ -173,7 +188,7 @@ local function scanLoot()
 		if folder then
 			for _, instance in ipairs(folder:GetDescendants()) do
 				local model = instance:IsA("Model") and instance or instance:FindFirstAncestorOfClass("Model")
-				if model and not seen[model] and isLiveWorldModel(model) and isLootName(model.Name) then
+				if model and not seen[model] and isLiveWorldModel(model) and not isStreetLightDecoration(model) and isLootName(model.Name) then
 					seen[model] = true
 					setMarkEnabled(model, Config.LootEnabled and getDistance(model) <= Config.MaxDistance, "LOOT  " .. model.Name, palette.loot)
 				end
