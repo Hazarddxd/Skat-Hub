@@ -26,6 +26,12 @@ local GAME_LIST = {
         description = "skat - Full toolkit: ESP, aimbot, auto, movement, combat, unlock, killer, visual",
         scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/skatSAKTKIA51/main/init.luau",
     },
+    {
+        placeId = 70876832253163,
+        name = "Dead Rails",
+        description = "Loot and enemy ESP, train helper, and soft aim",
+        scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/Skat-Hub/refs/heads/main/DeadRails",
+    },
 }
 
 local GAME_BY_PLACE_ID = {}
@@ -384,3 +390,4 @@ UserInputService.InputBegan:Connect(function(input, processed)
 end)
 
 print("HazardXD Hub: unsupported-place picker opened. RightShift toggles it.")
+
