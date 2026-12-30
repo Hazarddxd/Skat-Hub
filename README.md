@@ -61,6 +61,17 @@ The helper reads streamed client objects. A label can only appear when its objec
 Friendly `TurretSoldier` models are excluded from enemy ESP and soft aim. Enemy tags show current health percentage and distance in studs.
 
 
+## Prison Life helper
+
+The hub routes **Prison Life** (place ID `155615604`) to the `PrisonLife` module. Its menu uses LinoriaLib, matching the UI library examples in the attached archive.
+
+- Player tags show team, health, distance, and equipped gear.
+- Item tags cover weapon givers and dropped gear such as key cards and weapons.
+- Optional soft aim is disabled by default, skips your team, and uses a hold key (right mouse by default).
+- Press End to show or hide the menu.
+
+The helper reads client-visible objects and changes only the local camera and UI. The Linoria library source is loaded from its upstream GitHub repository at runtime.
+
 ## Copyright
 
 Copyright (c) 2026 Hazarddxd. All rights reserved.
