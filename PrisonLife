@@ -339,7 +339,7 @@ local Options = {}
 local function startLibrary()
     local librarySource
     local loaded, result = pcall(function()
-        librarySource = game:HttpGet("https://raw.githubusercontent.com/violin-suzutsuki/LinoriaLib/526cced6a7288821e96c2da18593ce340cbc6a44/Library.lua")
+        librarySource = game:HttpGet("https://raw.githubusercontent.com/violin-suzutsuki/LinoriaLib/main/Library.lua")
         if type(librarySource) ~= "string" or librarySource:match("^%s*404[%s:]") then
             error("Linoria download returned an error response: " .. tostring(librarySource):sub(1, 120))
         end
