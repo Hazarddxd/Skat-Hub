@@ -339,9 +339,12 @@ local Options = {}
 local function startLibrary()
     local librarySource
     local loaded, result = pcall(function()
-        librarySource = game:HttpGet("https://raw.githubusercontent.com/wally-rblx/LinoriaLib/main/Library.lua")
-        local constructor = loadstring(librarySource)
-        if not constructor then error("Linoria source did not compile") end
+        librarySource = game:HttpGet("https://raw.githubusercontent.com/violin-suzutsuki/LinoriaLib/526cced6a7288821e96c2da18593ce340cbc6a44/Library.lua")
+        if type(librarySource) ~= "string" or librarySource:match("^%s*404[%s:]") then
+            error("Linoria download returned an error response: " .. tostring(librarySource):sub(1, 120))
+        end
+        local constructor, compileError = loadstring(librarySource)
+        if not constructor then error("Linoria source compile failed: " .. tostring(compileError)) end
         return constructor()
     end)
     if not loaded or type(result) ~= "table" then
