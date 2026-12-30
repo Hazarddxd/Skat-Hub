@@ -1,0 +1,468 @@
+-- Skat Hub | Dead Rails client-side helper
+-- Local overlays, train awareness, and optional soft aim for NPC enemies.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then error("LocalPlayer is unavailable") end
+
+local Config = {
+	ToggleKey = Enum.KeyCode.Insert,
+	AimKey = Enum.UserInputType.MouseButton2,
+	LootEnabled = true,
+	EnemyEnabled = true,
+	PlayerEnabled = true,
+	TrainEnabled = true,
+	AimEnabled = false,
+	MaxDistance = 1800,
+	AimDistance = 500,
+	AimRadius = 150,
+	AimSmoothness = 0.16,
+	LootScanInterval = 0.75,
+}
+
+local env = (getgenv and getgenv()) or _G
+local old = env.SkatDeadRails
+if old and old.Stop then pcall(old.Stop) end
+
+local State = {
+	Running = true,
+	AimHeld = false,
+	Connections = {},
+	Marks = {},
+	Gui = nil,
+	LastLootScan = 0,
+	Target = nil,
+}
+env.SkatDeadRails = State
+
+local palette = {
+	background = Color3.fromRGB(12, 13, 16),
+	card = Color3.fromRGB(22, 23, 28),
+	line = Color3.fromRGB(48, 50, 58),
+	text = Color3.fromRGB(242, 243, 247),
+	muted = Color3.fromRGB(154, 158, 169),
+	accent = Color3.fromRGB(235, 190, 92),
+	enemy = Color3.fromRGB(255, 95, 85),
+	loot = Color3.fromRGB(105, 210, 156),
+	player = Color3.fromRGB(101, 171, 255),
+	train = Color3.fromRGB(255, 195, 89),
+}
+
+local function connect(signal, callback)
+	local connection = signal:Connect(callback)
+	table.insert(State.Connections, connection)
+	return connection
+end
+
+local function getRoot(model)
+	if not model or not model:IsA("Model") then return nil end
+	return model:FindFirstChild("HumanoidRootPart")
+		or model.PrimaryPart
+		or model:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function getDistance(instance)
+	local character = LocalPlayer.Character
+	local root = character and getRoot(character)
+	local targetRoot = instance:IsA("Model") and getRoot(instance) or (instance:IsA("BasePart") and instance)
+	if not root or not targetRoot then return math.huge end
+	return (root.Position - targetRoot.Position).Magnitude
+end
+
+local function clearMark(instance)
+	local record = State.Marks[instance]
+	if not record then return end
+	if record.destroyConnection then pcall(function() record.destroyConnection:Disconnect() end) end
+	if record.billboard then record.billboard:Destroy() end
+	if record.highlight then record.highlight:Destroy() end
+	State.Marks[instance] = nil
+end
+
+local function addMark(instance, kind, color)
+	if not instance or not instance.Parent or State.Marks[instance] then return end
+	local adornee = instance:IsA("Model") and getRoot(instance) or instance
+	if not adornee or not adornee:IsA("BasePart") then return end
+
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "SkatDeadRailsHighlight"
+	highlight.Adornee = instance:IsA("Model") and instance or adornee
+	highlight.FillColor = color
+	highlight.FillTransparency = 0.78
+	highlight.OutlineColor = color
+	highlight.OutlineTransparency = 0.12
+	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	highlight.Parent = Workspace
+
+	local billboard = Instance.new("BillboardGui")
+	billboard.Name = "SkatDeadRailsLabel"
+	billboard.Adornee = adornee
+	billboard.Size = UDim2.fromOffset(180, 34)
+	billboard.StudsOffset = Vector3.new(0, 2.8, 0)
+	billboard.AlwaysOnTop = true
+	billboard.MaxDistance = Config.MaxDistance
+	billboard.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+	local label = Instance.new("TextLabel")
+	label.Name = "Label"
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundColor3 = palette.background
+	label.BackgroundTransparency = 0.18
+	label.BorderSizePixel = 0
+	label.Font = Enum.Font.GothamSemibold
+	label.TextSize = 12
+	label.TextColor3 = color
+	label.TextStrokeTransparency = 0.7
+	label.Text = kind
+	label.Parent = billboard
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 5)
+	corner.Parent = label
+
+	local record = {kind = kind, billboard = billboard, highlight = highlight, label = label}
+	State.Marks[instance] = record
+	record.destroyConnection = instance.Destroying:Connect(function() clearMark(instance) end)
+end
+
+local function setMarkEnabled(instance, enabled, kind, color)
+	if enabled then
+		addMark(instance, kind, color)
+	else
+		clearMark(instance)
+	end
+end
+
+local function isLootName(name)
+	name = string.lower(name)
+	return name:find("ammo", 1, true)
+		or name:find("bandage", 1, true)
+		or name:find("snake_oil", 1, true)
+		or name:find("coal", 1, true)
+		or name:find("gold", 1, true)
+		or name:find("cash", 1, true)
+		or name:find("money", 1, true)
+		or name:find("crate", 1, true)
+		or name:find("revolver", 1, true)
+		or name:find("shotgun", 1, true)
+		or name:find("rifle", 1, true)
+		or name:find("lantern", 1, true)
+		or name:find("pickaxe", 1, true)
+		or name:find("molotov", 1, true)
+		or name:find("armor", 1, true)
+end
+
+local function isLiveWorldModel(instance)
+	if not instance:IsA("Model") or instance == LocalPlayer.Character then return false end
+	local templates = Workspace:FindFirstChild("ObjectModels")
+	local viewmodels = Workspace:FindFirstChild("ViewmodelContainer")
+	if templates and instance:IsDescendantOf(templates) then return false end
+	if viewmodels and instance:IsDescendantOf(viewmodels) then return false end
+	return getRoot(instance) ~= nil
+end
+
+local function scanLoot()
+	local roots = {}
+	for _, name in ipairs({"RuntimeItems", "TownBuildings", "RandomBuildings", "Towns", "StartingZone"}) do
+		local root = Workspace:FindFirstChild(name)
+		if root then table.insert(roots, root) end
+	end
+	local seen = {}
+	for _, folder in ipairs(roots) do
+		if folder then
+			for _, instance in ipairs(folder:GetDescendants()) do
+				local model = instance:IsA("Model") and instance or instance:FindFirstAncestorOfClass("Model")
+				if model and not seen[model] and isLiveWorldModel(model) and isLootName(model.Name) then
+					seen[model] = true
+					setMarkEnabled(model, Config.LootEnabled and getDistance(model) <= Config.MaxDistance, "LOOT  " .. model.Name, palette.loot)
+				end
+			end
+		end
+	end
+	for instance, record in pairs(State.Marks) do
+		if record.kind:sub(1, 6) == "LOOT  " and (not seen[instance] or not Config.LootEnabled) then
+			clearMark(instance)
+		end
+	end
+end
+
+local function collectEnemyModels()
+	local found = {}
+	local roots = {}
+	for _, name in ipairs({"RuntimeEnemies", "NightEnemies", "RuntimeEntities"}) do
+		local root = Workspace:FindFirstChild(name)
+		if root then table.insert(roots, root) end
+	end
+	for _, folder in ipairs(roots) do
+		if folder then
+			for _, model in ipairs(folder:GetChildren()) do
+				if model:IsA("Model") and model ~= LocalPlayer.Character and getRoot(model) then
+					local humanoid = model:FindFirstChildOfClass("Humanoid")
+					if humanoid and humanoid.Health > 0 then found[model] = true end
+				end
+			end
+		end
+	end
+	return found
+end
+
+local function updateEntityMarks()
+	local enemies = collectEnemyModels()
+	for model in pairs(enemies) do
+		setMarkEnabled(model, Config.EnemyEnabled and getDistance(model) <= Config.MaxDistance, "ENEMY  " .. model.Name:gsub("^Model_", ""), palette.enemy)
+	end
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer and player.Character and getRoot(player.Character) then
+			local label = "PLAYER  " .. player.DisplayName
+			setMarkEnabled(player.Character, Config.PlayerEnabled and getDistance(player.Character) <= Config.MaxDistance, label, palette.player)
+		end
+	end
+	for instance, record in pairs(State.Marks) do
+		if record.kind:sub(1, 7) == "ENEMY  " and (not enemies[instance] or not Config.EnemyEnabled) then
+			clearMark(instance)
+		elseif record.kind:sub(1, 8) == "PLAYER  " and (instance.Parent == nil or not Config.PlayerEnabled) then
+			clearMark(instance)
+		end
+	end
+end
+
+local function findTrain()
+	local armor = Workspace:FindFirstChild("armor")
+	for _, instance in ipairs(Workspace:GetDescendants()) do
+		if instance:IsA("Model") and instance.Name:lower():find("train", 1, true) and getRoot(instance) then
+			if not (Workspace:FindFirstChild("ViewmodelContainer") and instance:IsDescendantOf(Workspace.ViewmodelContainer))
+				and not (armor and instance:IsDescendantOf(armor)) then
+				return instance
+			end
+		end
+	end
+	return nil
+end
+
+local function getAimTarget()
+	local camera = Workspace.CurrentCamera
+	if not camera then return nil end
+	local mouse = UserInputService:GetMouseLocation()
+	local best, bestDistance = nil, Config.AimRadius
+	for model in pairs(collectEnemyModels()) do
+		local root = getRoot(model)
+		if root and getDistance(model) <= Config.AimDistance then
+			local point, visible = camera:WorldToViewportPoint(root.Position + Vector3.new(0, 1, 0))
+			if visible and point.Z > 0 then
+				local cursorDistance = (Vector2.new(point.X, point.Y) - mouse).Magnitude
+				if cursorDistance < bestDistance then best, bestDistance = root, cursorDistance end
+			end
+		end
+	end
+	return best
+end
+
+local function makeButton(parent, text, position, size)
+	local button = Instance.new("TextButton")
+	button.Position = position
+	button.Size = size
+	button.BackgroundColor3 = palette.card
+	button.BorderSizePixel = 0
+	button.Font = Enum.Font.GothamMedium
+	button.Text = text
+	button.TextSize = 12
+	button.TextColor3 = palette.text
+	button.AutoButtonColor = true
+	button.Parent = parent
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 7)
+	corner.Parent = button
+	return button
+end
+
+local function refreshButtons(buttons)
+	for key, button in pairs(buttons) do
+		local enabled = Config[key]
+		button.Text = (enabled and "●  " or "○  ") .. key:gsub("Enabled", "")
+		button.TextColor3 = enabled and palette.accent or palette.muted
+	end
+end
+
+local function buildUI()
+	local parent = LocalPlayer:WaitForChild("PlayerGui")
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "SkatDeadRails"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 1200
+	local gethuiFn = gethui
+	if type(gethuiFn) == "function" then
+		local ok, hidden = pcall(gethuiFn)
+		if ok and typeof(hidden) == "Instance" then parent = hidden end
+	end
+	local previous = parent:FindFirstChild(gui.Name)
+	if previous then previous:Destroy() end
+	gui.Parent = parent
+	State.Gui = gui
+
+	local panel = Instance.new("Frame")
+	panel.Name = "Panel"
+	panel.Position = UDim2.fromOffset(24, 140)
+	panel.Size = UDim2.fromOffset(250, 294)
+	panel.BackgroundColor3 = palette.background
+	panel.BorderSizePixel = 0
+	panel.Parent = gui
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 12)
+	corner.Parent = panel
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = palette.line
+	stroke.Thickness = 1
+	stroke.Parent = panel
+
+	local header = Instance.new("TextLabel")
+	header.Name = "Title"
+	header.Position = UDim2.fromOffset(14, 10)
+	header.Size = UDim2.new(1, -28, 0, 27)
+	header.BackgroundTransparency = 1
+	header.Font = Enum.Font.GothamBold
+	header.Text = "SKAT  /  DEAD RAILS"
+	header.TextColor3 = palette.text
+	header.TextSize = 14
+	header.TextXAlignment = Enum.TextXAlignment.Left
+	header.Parent = panel
+
+	local subtitle = Instance.new("TextLabel")
+	subtitle.Position = UDim2.fromOffset(14, 38)
+	subtitle.Size = UDim2.new(1, -28, 0, 20)
+	subtitle.BackgroundTransparency = 1
+	subtitle.Font = Enum.Font.Gotham
+	subtitle.Text = "CLIENT OVERLAYS   •   INSERT hides menu"
+	subtitle.TextColor3 = palette.muted
+	subtitle.TextSize = 9
+	subtitle.TextXAlignment = Enum.TextXAlignment.Left
+	subtitle.Parent = panel
+
+	local buttons = {}
+	local rows = {{"LootEnabled", "EnemyEnabled"}, {"PlayerEnabled", "TrainEnabled"}}
+	for rowIndex, row in ipairs(rows) do
+		for colIndex, key in ipairs(row) do
+			local x = 14 + (colIndex - 1) * 111
+			local y = 70 + (rowIndex - 1) * 42
+			local button = makeButton(panel, "", UDim2.fromOffset(x, y), UDim2.fromOffset(103, 34))
+			buttons[key] = button
+			button.Activated:Connect(function()
+				Config[key] = not Config[key]
+				refreshButtons(buttons)
+			end)
+		end
+	end
+	refreshButtons(buttons)
+
+	local aimButton = makeButton(panel, "", UDim2.fromOffset(14, 162), UDim2.new(1, -28, 0, 34))
+	buttons.AimEnabled = aimButton
+	aimButton.Activated:Connect(function()
+		Config.AimEnabled = not Config.AimEnabled
+		refreshButtons(buttons)
+	end)
+	refreshButtons(buttons)
+
+	local status = Instance.new("TextLabel")
+	status.Name = "Status"
+	status.Position = UDim2.fromOffset(14, 207)
+	status.Size = UDim2.new(1, -28, 0, 61)
+	status.BackgroundTransparency = 1
+	status.Font = Enum.Font.Gotham
+	status.Text = "Searching for train…\nHold right mouse to soft aim at NPCs."
+	status.TextColor3 = palette.muted
+	status.TextSize = 10
+	status.TextWrapped = true
+	status.TextXAlignment = Enum.TextXAlignment.Left
+	status.TextYAlignment = Enum.TextYAlignment.Top
+	status.Parent = panel
+
+	local dragStart, panelStart
+	connect(header.InputBegan, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragStart, panelStart = input.Position, panel.Position
+		end
+	end)
+	connect(UserInputService.InputChanged, function(input)
+		if dragStart and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			panel.Position = UDim2.new(panelStart.X.Scale, panelStart.X.Offset + delta.X, panelStart.Y.Scale, panelStart.Y.Offset + delta.Y)
+		end
+	end)
+	connect(UserInputService.InputEnded, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragStart, panelStart = nil, nil
+		end
+	end)
+
+	State.Status = status
+	State.Panel = panel
+end
+
+function State.Stop()
+	if not State.Running then return end
+	State.Running = false
+	for _, connection in ipairs(State.Connections) do pcall(function() connection:Disconnect() end) end
+	for instance in pairs(State.Marks) do clearMark(instance) end
+	if State.Gui then State.Gui:Destroy() end
+	if env.SkatDeadRails == State then env.SkatDeadRails = nil end
+end
+
+buildUI()
+
+connect(UserInputService.InputBegan, function(input, processed)
+	if processed then return end
+	if input.KeyCode == Config.ToggleKey then
+		State.Panel.Visible = not State.Panel.Visible
+	elseif input.UserInputType == Config.AimKey then
+		State.AimHeld = true
+	end
+end)
+connect(UserInputService.InputEnded, function(input)
+	if input.UserInputType == Config.AimKey then State.AimHeld = false end
+end)
+connect(Players.PlayerAdded, function(player)
+	connect(player.CharacterAdded, function()
+		task.wait(0.3)
+		updateEntityMarks()
+	end)
+end)
+connect(Players.PlayerRemoving, function(player)
+	if player.Character then clearMark(player.Character) end
+end)
+
+connect(RunService.RenderStepped, function(dt)
+	if not State.Running then return end
+	local now = os.clock()
+	if now - State.LastLootScan >= Config.LootScanInterval then
+		State.LastLootScan = now
+		scanLoot()
+		updateEntityMarks()
+		local train = findTrain()
+		if train then
+			setMarkEnabled(train, Config.TrainEnabled and getDistance(train) <= Config.MaxDistance, "TRAIN  " .. tostring(math.floor(getDistance(train))) .. " studs", palette.train)
+		end
+		for instance, record in pairs(State.Marks) do
+			if record.kind:sub(1, 6) == "TRAIN " and (not Config.TrainEnabled or not instance.Parent) then clearMark(instance) end
+		end
+		if State.Status then
+			State.Status.Text = (train and ("Train detected  •  " .. tostring(math.floor(getDistance(train))) .. " studs") or "No train model streamed nearby")
+				.. "\nHold right mouse to soft aim at NPCs."
+		end
+	end
+
+	if State.AimHeld and Config.AimEnabled then
+		local target = getAimTarget()
+		State.Target = target
+		local camera = Workspace.CurrentCamera
+		if target and camera then
+			local desired = CFrame.lookAt(camera.CFrame.Position, target.Position)
+			camera.CFrame = camera.CFrame:Lerp(desired, math.clamp(Config.AimSmoothness * 60 * dt, 0, 1))
+		end
+	else
+		State.Target = nil
+	end
+end)
+
+print("Skat Hub: Dead Rails client helpers loaded. Insert toggles menu; right mouse soft aim is off until enabled.")
+
