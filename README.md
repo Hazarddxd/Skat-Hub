@@ -10,6 +10,7 @@ Botplay and a client-side animation gallery for **Basically FNF: Remix**.
 - Includes adjustable prediction, timing jitter, miss chance, and miss cap settings.
 - Lets you remap each input lane to a note animation lane and adjust animation timing offset.
 - Includes presets: Noob, Normal, Pro, Pro Max, and Botplay.
+- Shows a ten-second black startup splash with the centered `skat` wordmark.
 - Provides an animation gallery with previews and a local-only battle overlay.
 - Lets you reposition and resize the battle overlay, drag the gallery window, and rotate/zoom the preview camera.
 - Shows whether the selected animation pack has Notes/Idle assets and a custom rig setup module.
@@ -44,9 +45,19 @@ The script starts botplay enabled with the Botplay preset. F6 disables it. Prese
 
 The overlay is available only while the player is in an active battle. Some sets need extra rig parts or bones; the script uses the game’s matching animation-preparation module when one is provided. A set without a compatible rig setup may not display correctly on the cloned avatar. The overlay’s appearance has to be checked in a live battle; the README does not claim every catalog set has been visually verified.
 
-## Compatibility
+## Dead Rails client helper
 
-Built for the current client structure of **Basically FNF: Remix**. It reads the live match UI and animation catalogue, so game updates that rename or move those objects may require changes. Botplay settings and the animation overlay are client-side.
+The hub also routes **Dead Rails** to the local helper at `DeadRails` (place ID `70876832253163`). It includes local labels and highlights for loot, NPC enemies, other players, and a detected train. The optional soft aim targets streamed NPC models only and starts disabled.
+
+| Key or control | Action |
+| --- | --- |
+| Insert | Show or hide the Dead Rails menu |
+| Menu toggles | Enable or disable loot, enemy, player, and train overlays |
+| Soft Aim toggle | Enable local camera assist |
+| Right mouse | Hold to use soft aim while enabled |
+
+The helper reads streamed client objects. A label can only appear when its object is currently replicated to the client; the train helper reports when no train model is streamed nearby.
+
 
 ## Copyright
 
