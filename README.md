@@ -58,6 +58,8 @@ The hub also routes **Dead Rails** to the local helper at `DeadRails` (place ID 
 
 The helper reads streamed client objects. A label can only appear when its object is currently replicated to the client; the train helper reports when no train model is streamed nearby.
 
+Friendly `TurretSoldier` models are excluded from enemy ESP and soft aim. Enemy tags show current health percentage and distance in studs.
+
 
 ## Copyright
 
