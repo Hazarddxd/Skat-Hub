@@ -1,0 +1,553 @@
+-- Skat Hub | Prison Life
+-- Team-aware player ESP, Prison_ITEMS giver/drop ESP, and optional right-mouse soft aim.
+-- Uses the Linoria UI library listed in the supplied UILibs archive.
+
+if game.PlaceId ~= 155615604 then
+    warn("Skat Hub: this module is for Prison Life (place 155615604).")
+    return
+end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then return end
+
+local env = (getgenv and getgenv()) or _G
+if env.SkatPrisonLife and env.SkatPrisonLife.Stop then
+    pcall(env.SkatPrisonLife.Stop)
+end
+
+local Config = {
+    PlayerESP = true,
+    ItemESP = true,
+    SoftAim = false,
+    IncludeNeutral = false,
+    ShowFOV = true,
+    MaxDistance = 1800,
+    AimDistance = 900,
+    AimFOV = 150,
+    AimSmoothness = 0.18,
+    AimPart = "Head",
+    PlayerRefresh = 0.22,
+    ItemRefresh = 2.0,
+}
+
+local Palette = {
+    background = Color3.fromRGB(13, 14, 18),
+    text = Color3.fromRGB(241, 243, 247),
+    muted = Color3.fromRGB(154, 159, 170),
+    enemy = Color3.fromRGB(255, 95, 92),
+    item = Color3.fromRGB(246, 196, 89),
+    accent = Color3.fromRGB(95, 177, 255),
+}
+
+local State = {
+    Running = true,
+    Connections = {},
+    Marks = {},
+    Overlay = nil,
+    FOVCircle = nil,
+    LastPlayerUpdate = 0,
+    LastItemUpdate = 0,
+}
+env.SkatPrisonLife = State
+
+local function connect(signal, callback)
+    local connection = signal:Connect(callback)
+    table.insert(State.Connections, connection)
+    return connection
+end
+
+local function getRoot(model)
+    if not model then return nil end
+    if model:IsA("Tool") then
+        return model:FindFirstChild("Handle") or model:FindFirstChildWhichIsA("BasePart", true)
+    end
+    if not model:IsA("Model") then
+        return model:IsA("BasePart") and model or nil
+    end
+    return model:FindFirstChild("HumanoidRootPart")
+        or model.PrimaryPart
+        or model:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function getDistance(instance)
+    local character = LocalPlayer.Character
+    local localRoot = character and getRoot(character)
+    local targetRoot = getRoot(instance)
+    if not localRoot or not targetRoot then return math.huge end
+    return (localRoot.Position - targetRoot.Position).Magnitude
+end
+
+local function clearMark(instance)
+    local record = State.Marks[instance]
+    if not record then return end
+    if record.billboard then record.billboard:Destroy() end
+    if record.highlight then record.highlight:Destroy() end
+    State.Marks[instance] = nil
+end
+
+local function showMark(instance, category, color, text)
+    if not instance or not instance.Parent then return end
+    local root = getRoot(instance)
+    if not root then return end
+
+    local record = State.Marks[instance]
+    if not record then
+        local highlight = Instance.new("Highlight")
+        highlight.Name = "SkatPrisonLifeHighlight"
+        highlight.Adornee = instance:IsA("Model") and instance or root
+        highlight.FillColor = color
+        highlight.FillTransparency = 0.82
+        highlight.OutlineColor = color
+        highlight.OutlineTransparency = 0.08
+        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        highlight.Parent = Workspace
+
+        local billboard = Instance.new("BillboardGui")
+        billboard.Name = "SkatPrisonLifeLabel"
+        billboard.Adornee = root
+        billboard.Size = UDim2.fromOffset(250, 36)
+        billboard.StudsOffset = Vector3.new(0, 2.6, 0)
+        billboard.AlwaysOnTop = true
+        billboard.MaxDistance = Config.MaxDistance
+        billboard.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+        local label = Instance.new("TextLabel")
+        label.Name = "Label"
+        label.Size = UDim2.fromScale(1, 1)
+        label.BackgroundColor3 = Palette.background
+        label.BackgroundTransparency = 0.16
+        label.BorderSizePixel = 0
+        label.Font = Enum.Font.GothamSemibold
+        label.TextSize = 11
+        label.TextColor3 = color
+        label.TextStrokeTransparency = 0.75
+        label.TextTruncate = Enum.TextTruncate.AtEnd
+        label.Parent = billboard
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 6)
+        corner.Parent = label
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = color
+        stroke.Transparency = 0.55
+        stroke.Thickness = 1
+        stroke.Parent = label
+
+        record = {category = category, highlight = highlight, billboard = billboard, label = label, stroke = stroke}
+        State.Marks[instance] = record
+    end
+
+    record.category = category
+    record.highlight.FillColor = color
+    record.highlight.OutlineColor = color
+    record.label.TextColor3 = color
+    record.stroke.Color = color
+    record.billboard.Adornee = root
+    record.billboard.MaxDistance = Config.MaxDistance
+    record.label.Text = text
+end
+
+local function getEquippedTool(character)
+    if not character then return nil end
+    for _, child in ipairs(character:GetChildren()) do
+        if child:IsA("Tool") then return child.Name end
+    end
+    return nil
+end
+
+local function teamName(player)
+    return player.Team and player.Team.Name or "No team"
+end
+
+local function teamColor(player)
+    if player.Team then return player.Team.TeamColor.Color end
+    return Color3.fromRGB(185, 190, 200)
+end
+
+local function isEnemyPlayer(player)
+    if player == LocalPlayer or not player.Team then return false end
+    if LocalPlayer.Team and player.Team == LocalPlayer.Team then return false end
+    if not Config.IncludeNeutral and string.lower(player.Team.Name) == "neutral" then return false end
+    return LocalPlayer.Team ~= nil
+end
+
+local function updatePlayers()
+    local seen = {}
+    if Config.PlayerESP then
+        for _, player in ipairs(Players:GetPlayers()) do
+            local character = player.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            local root = character and getRoot(character)
+            local distance = character and getDistance(character) or math.huge
+            if player ~= LocalPlayer and character and humanoid and humanoid.Health > 0
+                and root and distance <= Config.MaxDistance then
+                seen[character] = true
+                local health = math.floor(math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1) * 100 + 0.5)
+                local held = getEquippedTool(character)
+                local label = ("[%s] %s  |  %d%%  |  %d studs"):format(teamName(player), player.DisplayName, health, math.floor(distance))
+                if held then label = label .. "  |  " .. held end
+                showMark(character, "player", teamColor(player), label)
+            end
+        end
+    end
+
+    for instance, record in pairs(State.Marks) do
+        if record.category == "player" and not seen[instance] then clearMark(instance) end
+    end
+end
+
+local function itemKind(name)
+    local lower = string.lower(name)
+    local wanted = {
+        "key card", "keycard", "revolver", "remington", "m4a1", "ak-47",
+        "ak47", "fal", "c4 explosive", "mp5", "m700", "riot shield",
+        "taser", "handcuff",
+    }
+    for _, token in ipairs(wanted) do
+        if lower:find(token, 1, true) then return true end
+    end
+    return false
+end
+
+local function heldByPlayer(tool)
+    local current = tool
+    while current and current ~= Workspace do
+        if current:IsA("Model") and Players:GetPlayerFromCharacter(current) then return true end
+        current = current.Parent
+    end
+    return false
+end
+
+local function indexDroppedTool(tool)
+    if not Config.ItemESP or not tool or not tool:IsA("Tool") or not tool:IsDescendantOf(Workspace) then return end
+    if heldByPlayer(tool) or not itemKind(tool.Name) then return end
+    local distance = getDistance(tool)
+    if distance > Config.MaxDistance then
+        clearMark(tool)
+        return
+    end
+    showMark(tool, "drop", Palette.item, ("DROP  %s  |  %d studs"):format(tool.Name, math.floor(distance)))
+end
+
+local function updateGivers()
+    local prisonItems = Workspace:FindFirstChild("Prison_ITEMS")
+    local giver = prisonItems and prisonItems:FindFirstChild("giver")
+    local seen = {}
+    if Config.ItemESP and giver then
+        for _, item in ipairs(giver:GetChildren()) do
+            if item:IsA("Model") and itemKind(item.Name) then
+                local distance = getDistance(item)
+                if distance <= Config.MaxDistance then
+                    seen[item] = true
+                    showMark(item, "giver", Palette.item, ("GIVER  %s  |  %d studs"):format(item.Name, math.floor(distance)))
+                end
+            end
+        end
+    end
+    for instance, record in pairs(State.Marks) do
+        if record.category == "giver" and not seen[instance] then
+            clearMark(instance)
+        end
+    end
+end
+
+local function updateDroppedTools()
+    local seen = {}
+    if Config.ItemESP then
+        for _, instance in ipairs(Workspace:GetDescendants()) do
+            if instance:IsA("Tool") and not heldByPlayer(instance) and itemKind(instance.Name) then
+                local distance = getDistance(instance)
+                if distance <= Config.MaxDistance then
+                    seen[instance] = true
+                    showMark(instance, "drop", Palette.item,
+                        ("DROP  %s  |  %d studs"):format(instance.Name, math.floor(distance)))
+                end
+            end
+        end
+    end
+    for instance, record in pairs(State.Marks) do
+        if record.category == "drop" and not seen[instance] then
+            clearMark(instance)
+        end
+    end
+end
+
+local function aimPartFor(character)
+    if not character then return nil end
+    local preferred = character:FindFirstChild(Config.AimPart)
+    if preferred and preferred:IsA("BasePart") then return preferred end
+    return character:FindFirstChild("Head") or getRoot(character)
+end
+
+local function pickTarget()
+    local camera = Workspace.CurrentCamera
+    if not camera or not LocalPlayer.Team then return nil end
+    local cursor = UserInputService:GetMouseLocation()
+    local bestPart, bestScore = nil, Config.AimFOV
+    for _, player in ipairs(Players:GetPlayers()) do
+        if isEnemyPlayer(player) then
+            local character = player.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            local part = aimPartFor(character)
+            if humanoid and humanoid.Health > 0 and part and getDistance(character) <= Config.AimDistance then
+                local point, visible = camera:WorldToViewportPoint(part.Position)
+                if visible and point.Z > 0 then
+                    local score = (Vector2.new(point.X, point.Y) - cursor).Magnitude
+                    if score < bestScore then
+                        bestPart, bestScore = part, score
+                    end
+                end
+            end
+        end
+    end
+    return bestPart
+end
+
+local function makeOverlay()
+    local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+    local screen = Instance.new("ScreenGui")
+    screen.Name = "SkatPrisonLifeOverlay"
+    screen.ResetOnSpawn = false
+    screen.IgnoreGuiInset = true
+    screen.DisplayOrder = 999
+    screen.Parent = playerGui
+    State.Overlay = screen
+
+    local circle = Instance.new("Frame")
+    circle.Name = "AimFOV"
+    circle.AnchorPoint = Vector2.new(0.5, 0.5)
+    circle.Size = UDim2.fromOffset(Config.AimFOV * 2, Config.AimFOV * 2)
+    circle.BackgroundTransparency = 1
+    circle.Visible = false
+    circle.Parent = screen
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(1, 0)
+    corner.Parent = circle
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Palette.accent
+    stroke.Transparency = 0.25
+    stroke.Thickness = 1.5
+    stroke.Parent = circle
+    State.FOVCircle = circle
+end
+
+local Library
+local Options = {}
+local function startLibrary()
+    local librarySource
+    local loaded, result = pcall(function()
+        librarySource = game:HttpGet("https://raw.githubusercontent.com/wally-rblx/LinoriaLib/main/Library.lua")
+        local constructor = loadstring(librarySource)
+        if not constructor then error("Linoria source did not compile") end
+        return constructor()
+    end)
+    if not loaded or type(result) ~= "table" then
+        warn("Skat Prison Life: Linoria UI could not load: " .. tostring(result))
+        return false
+    end
+    Library = result
+    Options = Library.Options or env.Options or {}
+    return true
+end
+
+function State.Stop()
+    if not State.Running then return end
+    State.Running = false
+    for _, connection in ipairs(State.Connections) do pcall(function() connection:Disconnect() end) end
+    for instance in pairs(State.Marks) do clearMark(instance) end
+    if State.Overlay then State.Overlay:Destroy() end
+    if env.SkatPrisonLife == State then env.SkatPrisonLife = nil end
+end
+
+if not startLibrary() then
+    State.Stop()
+    return
+end
+
+makeOverlay()
+
+local Window = Library:CreateWindow({
+    Title = "SKAT / PRISON LIFE",
+    Center = true,
+    AutoShow = true,
+})
+
+local Tabs = {
+    Players = Window:AddTab("Players"),
+    World = Window:AddTab("World"),
+    Settings = Window:AddTab("Settings"),
+}
+local PlayerBox = Tabs.Players:AddLeftGroupbox("Player ESP")
+local AimBox = Tabs.Players:AddRightGroupbox("Soft Aim")
+local ItemBox = Tabs.World:AddLeftGroupbox("Prison gear")
+local InfoBox = Tabs.World:AddRightGroupbox("Live status")
+local MenuBox = Tabs.Settings:AddLeftGroupbox("Menu")
+
+PlayerBox:AddToggle("PlayerESP", {
+    Text = "Player ESP",
+    Default = true,
+    Tooltip = "Shows team, health, distance, and currently held tool.",
+    Callback = function(value) Config.PlayerESP = value; if not value then updatePlayers() end end,
+})
+PlayerBox:AddToggle("IncludeNeutral", {
+    Text = "Include neutral players",
+    Default = false,
+    Tooltip = "Allow neutral players to be considered opponents for soft aim.",
+    Callback = function(value) Config.IncludeNeutral = value end,
+})
+PlayerBox:AddSlider("PlayerDistance", {
+    Text = "ESP distance",
+    Default = Config.MaxDistance,
+    Min = 250,
+    Max = 3000,
+    Rounding = 0,
+    Suffix = " studs",
+    Callback = function(value) Config.MaxDistance = value end,
+})
+
+AimBox:AddToggle("SoftAim", {
+    Text = "Soft aim",
+    Default = false,
+    Tooltip = "Hold the aim key to smoothly point the camera at an opposing player.",
+    Callback = function(value) Config.SoftAim = value end,
+})
+AimBox:AddLabel("Aim key"):AddKeyPicker("AimKey", {
+    Default = "MB2",
+    Mode = "Hold",
+    Text = "Soft aim",
+    NoUI = false,
+})
+AimBox:AddToggle("ShowFOV", {
+    Text = "Show FOV circle",
+    Default = true,
+    Callback = function(value) Config.ShowFOV = value end,
+})
+AimBox:AddSlider("AimFOV", {
+    Text = "Aim FOV",
+    Default = Config.AimFOV,
+    Min = 40,
+    Max = 350,
+    Rounding = 0,
+    Suffix = " px",
+    Callback = function(value) Config.AimFOV = value end,
+})
+AimBox:AddSlider("AimDistance", {
+    Text = "Aim distance",
+    Default = Config.AimDistance,
+    Min = 100,
+    Max = 2000,
+    Rounding = 0,
+    Suffix = " studs",
+    Callback = function(value) Config.AimDistance = value end,
+})
+AimBox:AddSlider("AimSmoothness", {
+    Text = "Aim smoothness",
+    Default = Config.AimSmoothness,
+    Min = 0.04,
+    Max = 0.6,
+    Rounding = 2,
+    Callback = function(value) Config.AimSmoothness = value end,
+})
+AimBox:AddDropdown("AimPart", {
+    Values = {"Head", "HumanoidRootPart", "UpperTorso"},
+    Default = 1,
+    Text = "Aim part",
+    Callback = function(value) Config.AimPart = value end,
+})
+
+ItemBox:AddToggle("ItemESP", {
+    Text = "Giver and dropped gear ESP",
+    Default = true,
+    Tooltip = "Marks weapon givers and dropped key cards or gear.",
+    Callback = function(value)
+        Config.ItemESP = value
+        if not value then
+            for instance, record in pairs(State.Marks) do
+                if record.category == "giver" or record.category == "drop" then clearMark(instance) end
+            end
+        end
+    end,
+})
+ItemBox:AddSlider("ItemDistance", {
+    Text = "Item distance",
+    Default = Config.MaxDistance,
+    Min = 250,
+    Max = 3000,
+    Rounding = 0,
+    Suffix = " studs",
+    Callback = function(value) Config.MaxDistance = value end,
+})
+InfoBox:AddLabel("Team-aware targeting skips your team.", true)
+InfoBox:AddLabel("ESP tags show health, distance, and held gear.", true)
+InfoBox:AddLabel("End toggles the menu. Right mouse holds aim.", true)
+
+MenuBox:AddButton({
+    Text = "Unload Prison Life helper",
+    Func = function() Library:Unload() end,
+})
+MenuBox:AddLabel("Player ESP and item ESP only mark client-visible objects.", true)
+MenuBox:AddLabel("Soft aim changes only your local camera.", true)
+MenuBox:AddLabel("The helper does not call game remotes.", true)
+MenuBox:AddLabel("Menu bind"):AddKeyPicker("MenuKeybind", {
+    Default = "End",
+    NoUI = true,
+    Text = "Toggle menu",
+})
+Library.ToggleKeybind = Options.MenuKeybind
+
+Library:SetWatermark("SKAT  /  PRISON LIFE")
+Library:SetWatermarkVisibility(true)
+Library:OnUnload(function()
+    State.Stop()
+end)
+Library:Notify("Prison Life helper loaded", 4)
+
+-- Index the current scene once, then watch for dropped tools as they appear.
+for _, instance in ipairs(Workspace:GetDescendants()) do
+    if instance:IsA("Tool") then indexDroppedTool(instance) end
+end
+connect(Workspace.DescendantAdded, function(instance)
+    if instance:IsA("Tool") then
+        task.defer(indexDroppedTool, instance)
+    end
+end)
+connect(Workspace.DescendantRemoving, function(instance)
+    if instance:IsA("Tool") then clearMark(instance) end
+end)
+
+connect(RunService.RenderStepped, function(dt)
+    if not State.Running then return end
+    local now = os.clock()
+    if now - State.LastPlayerUpdate >= Config.PlayerRefresh then
+        State.LastPlayerUpdate = now
+        updatePlayers()
+    end
+    if now - State.LastItemUpdate >= Config.ItemRefresh then
+        State.LastItemUpdate = now
+        updateGivers()
+        updateDroppedTools()
+    end
+
+    local circle = State.FOVCircle
+    if circle then
+        circle.Visible = Config.SoftAim and Config.ShowFOV
+        circle.Size = UDim2.fromOffset(Config.AimFOV * 2, Config.AimFOV * 2)
+        local mouse = UserInputService:GetMouseLocation()
+        circle.Position = UDim2.fromOffset(mouse.X, mouse.Y)
+    end
+
+    local aimKeyHeld = Options.AimKey and Options.AimKey:GetState()
+    if Config.SoftAim and aimKeyHeld then
+        local target = pickTarget()
+        local camera = Workspace.CurrentCamera
+        if target and camera then
+            local desired = CFrame.lookAt(camera.CFrame.Position, target.Position)
+            camera.CFrame = camera.CFrame:Lerp(desired, math.clamp(Config.AimSmoothness * 60 * dt, 0, 1))
+        end
+    end
+end)
+
+print("Skat Prison Life: helper loaded.")
