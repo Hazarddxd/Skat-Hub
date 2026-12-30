@@ -99,7 +99,7 @@ local function addMark(instance, kind, color)
 	local billboard = Instance.new("BillboardGui")
 	billboard.Name = "SkatDeadRailsLabel"
 	billboard.Adornee = adornee
-	billboard.Size = UDim2.fromOffset(180, 34)
+	billboard.Size = UDim2.fromOffset(230, 34)
 	billboard.StudsOffset = Vector3.new(0, 2.8, 0)
 	billboard.AlwaysOnTop = true
 	billboard.MaxDistance = Config.MaxDistance
@@ -202,6 +202,16 @@ local function scanLoot()
 	end
 end
 
+local function normalizedEntityName(value)
+	return string.lower(tostring(value or "")):gsub("[^%w]", "")
+end
+
+local function isFriendlyTurretSoldier(model)
+	local entityName = normalizedEntityName(model:GetAttribute("EntityName"))
+	local modelName = normalizedEntityName(model.Name):gsub("^model", "")
+	return entityName == "turretsoldier" or modelName == "turretsoldier"
+end
+
 local function collectEnemyModels()
 	local found = {}
 	local roots = {}
@@ -212,7 +222,10 @@ local function collectEnemyModels()
 	for _, folder in ipairs(roots) do
 		if folder then
 			for _, model in ipairs(folder:GetChildren()) do
-				if model:IsA("Model") and model ~= LocalPlayer.Character and getRoot(model) then
+				if model:IsA("Model")
+					and model ~= LocalPlayer.Character
+					and not isFriendlyTurretSoldier(model)
+					and getRoot(model) then
 					local humanoid = model:FindFirstChildOfClass("Humanoid")
 					if humanoid and humanoid.Health > 0 then found[model] = true end
 				end
@@ -225,7 +238,15 @@ end
 local function updateEntityMarks()
 	local enemies = collectEnemyModels()
 	for model in pairs(enemies) do
-		setMarkEnabled(model, Config.EnemyEnabled and getDistance(model) <= Config.MaxDistance, "ENEMY  " .. model.Name:gsub("^Model_", ""), palette.enemy)
+		local distance = getDistance(model)
+		local visible = Config.EnemyEnabled and distance <= Config.MaxDistance
+		setMarkEnabled(model, visible, "ENEMY  " .. model.Name:gsub("^Model_", ""), palette.enemy)
+		local record = State.Marks[model]
+		local humanoid = model:FindFirstChildOfClass("Humanoid")
+		if visible and record and humanoid then
+			local healthPercent = math.floor(math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1) * 100 + 0.5)
+			record.label.Text = ("ENEMY  %s  •  %d%%  •  %d studs"):format(model.Name:gsub("^Model_", ""), healthPercent, math.floor(distance))
+		end
 	end
 	for _, player in ipairs(Players:GetPlayers()) do
 		if player ~= LocalPlayer and player.Character and getRoot(player.Character) then
