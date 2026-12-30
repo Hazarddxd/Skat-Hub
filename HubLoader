@@ -32,6 +32,12 @@ local GAME_LIST = {
         description = "Loot and enemy ESP, train helper, and soft aim",
         scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/Skat-Hub/refs/heads/main/DeadRails",
     },
+    {
+        placeId = 155615604,
+        name = "Prison Life",
+        description = "Team-aware player ESP, prison gear ESP, and optional soft aim",
+        scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/Skat-Hub/refs/heads/main/PrisonLife",
+    },
 }
 
 local GAME_BY_PLACE_ID = {}
