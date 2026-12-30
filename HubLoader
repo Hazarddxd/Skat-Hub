@@ -42,6 +42,12 @@ local function runGameScript(entry)
         return
     end
 
+    if type(source) ~= "string" or source:match("^%s*404[%s:]") then
+        local preview = tostring(source):sub(1, 120)
+        warn(("HazardXD Hub: script URL for %s returned an error response: %s"):format(entry.name, preview))
+        return
+    end
+
     local runScript, compileError = loadstring(source)
     if not runScript then
         warn(("HazardXD Hub: could not compile %s: %s"):format(entry.name, tostring(compileError)))
