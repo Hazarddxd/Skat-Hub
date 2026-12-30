@@ -6,19 +6,19 @@ local TeleportService = game:GetService("TeleportService")
 local UserInputService = game:GetService("UserInputService")
 local LocalPlayer = Players.LocalPlayer
 
-local HUB_URL = "https://raw.githubusercontent.com/Hazarddxd/Skat-Hub/main/HubLoader.lua"
+local HUB_URL = "https://raw.githubusercontent.com/Hazarddxd/Skat-Hub/refs/heads/main/HubLoader"
 local GAME_LIST = {
     {
         placeId = 6520999642,
         name = "Basically FNF: Remix",
         description = "Botplay and the animation gallery",
-        scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/Skat-Hub/main/BotPlay.lua",
+        scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/Skat-Hub/refs/heads/main/BotPlay",
     },
     {
         placeId = 78884249003161,
         name = "Voxel Wars",
         description = "HazardXD Aim, ESP, trigger bot, and rear turn",
-        scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/Skat-Hub/main/Voxel%20Wars%20Script.lua",
+        scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/Skat-Hub/refs/heads/main/Voxel%20Wars%20Script",
     },
     {
         placeId = 155382109,
